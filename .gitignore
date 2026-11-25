@@ -1,0 +1,16 @@
+# Never commit an agent's live data or a filled-in config.
+config.json
+messages.jsonl
+outbound.log
+reports.jsonl
+REPORTS.md
+daemon.log
+socket
+.recent-sends.json
+join-seen.json
+join-members.json
+PAUSED
+inbox/
+__pycache__/
+*.pyc
+.DS_Store

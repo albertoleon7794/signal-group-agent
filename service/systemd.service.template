@@ -1,0 +1,20 @@
+# Linux service (systemd --user). install.sh fills in @AGENT_HOME@ and installs it as
+# ~/.config/systemd/user/<service_name>.service, then enables and starts it.
+# Run `sudo loginctl enable-linger $USER` once so it keeps running when you are logged out.
+[Unit]
+Description=Signal group agent (signal-cli daemon)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=SIGNAL_AGENT_HOME=@AGENT_HOME@
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:%h/.local/bin
+ExecStart=@AGENT_HOME@/daemon.sh
+Restart=always
+RestartSec=15
+# signal-cli can hang on SIGTERM while shutting down; escalate to SIGKILL after 20 s.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

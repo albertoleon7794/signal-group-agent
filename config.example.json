@@ -1,0 +1,18 @@
+{
+  "_comment": "install.sh copies this to ~/.signal-agent/config.json. Fill it in there; never commit the filled-in copy.",
+  "account": "+15555550100",
+  "agent_uuid": "00000000-0000-0000-0000-000000000000",
+  "groups": {
+    "main": "BASE64-GROUP-ID-OF-YOUR-MAIN-GROUP="
+  },
+  "admins": {
+    "11111111-1111-1111-1111-111111111111": "owner"
+  },
+  "join_watch_group": "",
+  "signal_cli": "",
+  "service_name": "signal-agent",
+  "stale_hours": 24,
+  "guard_extra_rules": [
+    ["internal host", "\\bmy-internal-host\\.example\\b", "an internal hostname"]
+  ]
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS service. install.sh fills in @LABEL@ and @AGENT_HOME@ and loads it.
+  KeepAlive restarts the daemon whenever it exits; that is also why you must
+  `launchctl bootout` it before touching its database. ExitTimeOut makes launchd
+  escalate to SIGKILL if signal-cli hangs on SIGTERM while stopping.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>@LABEL@</string>
+  <key>ProgramArguments</key>
+  <array><string>@AGENT_HOME@/daemon.sh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SIGNAL_AGENT_HOME</key><string>@AGENT_HOME@</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>15</integer>
+  <key>ExitTimeOut</key><integer>20</integer>
+</dict>
+</plist>
