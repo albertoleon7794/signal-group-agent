@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""wk-tier --base origin/<base> [--json]: the seam tier of this worktree's HEAD against its base (plan A-66;
+the rules are in seamtier.py beside this file). Report only: it never blocks a push. Put its first line and
+reasons in the pull request body under "Seam tier (report only)" and in the task report.
+
+The areas and register files come from $WK_SEAM_TIER (written read-only by the dispatcher when
+worker.seam_tier is enabled); without it, the repo's own .github/seams/ files at the merge base. The other
+side's open PRs (L1) are not read here (no GitHub reads in the sandbox): the dispatcher adds them on the host
+when it records the result."""
+import argparse, json, os, sys
+
+here = os.path.dirname(os.path.realpath(__file__))
+for d in (here, os.path.join(here, "..", "..", "scripts")):
+    if os.path.isfile(os.path.join(d, "seamtier.py")):
+        sys.path.insert(0, d)
+        break
+import seamtier  # noqa: E402
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="wk-tier", description="Seam tier of HEAD against its base (report only).")
+    ap.add_argument("--base", required=True, help="the PR's base, e.g. origin/feat/x")
+    ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    spec = None
+    p = os.environ.get("WK_SEAM_TIER")
+    if p:
+        try:
+            with open(p, encoding="utf-8") as fh:
+                spec = json.load(fh)
+        except (OSError, ValueError) as e:
+            spec = {"areas": {"areas": f"unreadable: {e}"}}   # reported as F1 (T1)
+    r = seamtier.compute(".", a.base, a.head, spec=spec)
+    print(json.dumps(r, indent=1) if a.json else seamtier.text(r))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

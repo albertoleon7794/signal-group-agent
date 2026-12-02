@@ -1,0 +1,146 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "additionalDirectories": [
+      "@AGENT_HOME@",
+      "@AGENT_DATA@",
+      "@BOT_DIR@"
+    ],
+    "allow": [
+      "Bash",
+      "Monitor",
+      "Read(/@WORK_DIR@/**)",
+      "Read(/@AGENT_HOME@/**)",
+      "Read(/@AGENT_DATA@/**)",
+      "Read(/@DEV_CLAUDE_MD@)",
+      "Read(/@BOT_DIR@/**)",
+      "Edit(/@WORK_DIR@/**)",
+      "Write(/@WORK_DIR@/**)",
+      "Edit(/@AGENT_DATA@/**)",
+      "Write(/@AGENT_DATA@/**)",
+      "Edit(/@BOT_DIR@/**)",
+      "Write(/@BOT_DIR@/**)",
+      "Bash(git grep:*)",
+      "Bash(git show:*)",
+      "Bash(git log:*)",
+      "Bash(git ls-tree:*)",
+      "Bash(git diff:*)",
+      "Bash(git blame:*)",
+      "Glob",
+      "Grep",
+      "CronCreate",
+      "CronDelete",
+      "CronList"
+    ],
+    "deny": [
+      "Read(/@AGENT_HOME@/out-of-scope.jsonl)",
+      "Read(/@AGENT_HOME@/rpc/**)",
+      "Edit(/@AGENT_HOME@/**)",
+      "Edit(/@WORK_DIR@/.claude/**)",
+      "Edit(/@WORK_DIR@/.mcp.json)",
+      "Edit(/@WORK_DIR@/**/.git/hooks/**)",
+      "Edit(/@WORK_DIR@/**/.git/config)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/**)",
+      "Read(~/.claude/**)",
+      "Read(/@CLAUDE_DIR@/**)",
+      "Edit(/@CLAUDE_DIR@/**)",
+      "Read(/@WORKER_CLAUDE_DIR@/**)",
+      "Edit(/@WORKER_CLAUDE_DIR@/**)",
+      "Read(~/.local/share/signal-cli/**)",
+      "Read(~/.local/state/**)",
+      "Read(~/.gnupg/**)",
+      "Read(/@SRV_CONFIG_ROOT@/**)",
+      "Edit(/@SRV_CONFIG_ROOT@/**)",
+      "WebFetch",
+      "WebSearch",
+      "RemoteTrigger"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [],
+    "filesystem": {
+      "denyRead": [
+        "~/",
+        "@SRV_CONFIG_ROOT@",
+        "@AGENT_HOME@/out-of-scope.jsonl",
+        "@AGENT_HOME@/rpc",
+        "~/.ssh",
+        "~/.aws",
+        "~/.config",
+        "~/.claude",
+        "@CLAUDE_DIR@",
+        "@WORKER_CLAUDE_DIR@",
+        "~/.gnupg",
+        "~/.local/share/signal-cli",
+        "~/.local/state",
+        "/run/user",
+        "/run/dbus",
+        "/run/docker.sock",
+        "/run/containerd",
+        "/run/podman",
+        "/tmp/.X11-unix",
+        "/tmp/.ICE-unix"
+      ],
+      "allowRead": [
+        "@WORK_DIR@",
+        "@AGENT_HOME@",
+        "@AGENT_DATA@",
+        "@SESSION_DIR@",
+        "@DEV_CLAUDE_MD@",
+        "@BOT_DIR@"
+      ],
+      "allowWrite": [
+        "@WORK_DIR@",
+        "@AGENT_DATA@",
+        "@BOT_DIR@"
+      ],
+      "denyWrite": [
+        "@AGENT_HOME@/sent.jsonl",
+        "@WORK_DIR@/.claude",
+        "@CLAUDE_DIR@",
+        "@SRV_CONFIG_ROOT@"
+      ]
+    },
+    "network": {
+      "allowedDomains": [],
+      "strictAllowlist": true,
+      "allowUnixSockets": [
+        "@AGENT_HOME@/socket"
+      ],
+      "allowAllUnixSockets": true,
+      "allowLocalBinding": false
+    }
+  },
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35",
+    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
+    "SIGNAL_AGENT_HOME": "@AGENT_HOME@",
+    "SIGNAL_AGENT_DATA": "@AGENT_DATA@"
+  },
+  "disableClaudeAiConnectors": true,
+  "enableAllProjectMcpServers": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Monitor|Write|Edit|NotebookEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env SAS_HIDE_ROOTS=@HIDE_ROOTS@ SAS_GIT_READONLY=@GIT_READONLY@ SAS_INPLACE_ROOTS=@INPLACE_ROOTS@ SAS_GIT_SAFE_DIRS=@SAFE_DIRS@ SAS_PROTECT_ROOTS=@PROTECT_ROOTS@ SAS_WRITABLE_ROOTS=@WRITABLE_ROOTS@ SAS_SCRATCH_ROOTS=@AGENT_DATA@/tmp @PYTHON@ -I -B @HOOKS_DIR@/protect-unpushed.py",
+            "timeout": 90
+          }
+        ]
+      }
+    ]
+  }
+}

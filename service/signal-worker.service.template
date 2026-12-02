@@ -1,0 +1,33 @@
+# signal-group-agent: the worker dispatcher as a persistent user unit (release layout, blue/green B9.5).
+# Rendered by install.sh --release --units into ~/.config/systemd/user/signal-worker.service; never enabled or
+# started by it (the bootstrap, B9.12, does that once). ExecStart is the stable wrapper, which resolves
+# @AGENT_HOME@/current once per start and runs that release's worker/start.sh --from-release, so a restart
+# after a flip runs the new release. Exit 78 (no usable release, unknown state version) stops the restarts.
+[Unit]
+Description=Signal group agent: development worker dispatcher (release via @AGENT_HOME@/current)
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart="@AGENT_HOME@/bin/dispatcher"
+Environment="SIGNAL_AGENT_HOME=@AGENT_HOME@"
+Environment="SIGNAL_AGENT_DATA=@AGENT_DATA@"
+Environment="SW_RELEASE_LINK=@AGENT_HOME@/current"
+Environment="SW_CLAUDE=@CLAUDE@"
+Environment="PATH=@PATH@"
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0002
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+# KillMode=mixed (B9.13): a stop sends SIGTERM to the dispatcher only, which drains (or, after SIGUSR1, has
+# handed over already); anything still in this unit's cgroup after that (a stray git hook, a tool's child) gets
+# SIGKILL, so nothing is left to keep the unit loaded or to outlive a restart. Tasks and wk-builds are never in
+# this cgroup: they run in their own transient units (wktask-*, wkbuild-*; B9.1, B9.4) with their own
+# KillMode=control-group, so stopping or restarting the dispatcher does not touch them.
+KillMode=mixed
+TimeoutStopSec=45min
+
+[Install]
+WantedBy=default.target

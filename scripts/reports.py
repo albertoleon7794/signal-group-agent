@@ -5,7 +5,8 @@ The promise lives here, not in a session. A maintainer is told "we'll come back
 to you"; sessions get purged, renamed and handed over, so the obligation is kept
 in an append-only file on disk and rendered to REPORTS.md after every change.
 
-  reports.py ingest            # create rows for messages not yet tracked
+  reports.py ingest            # rows for new @mentions of the agent and direct messages
+  reports.py ingest --dry-run  # show what ingest would file; write nothing
   reports.py list [--all]      # open items (or everything)
   reports.py stale [--hours N] # awaiting longer than N hours (default 24)
   reports.py claim  IN-03 --owner coordinator
@@ -28,6 +29,21 @@ exists, never as a promise. A `queued` row stays open but does NOT count as
 stale, because nobody is failing to do anything. It becomes `told` when the
 build ships.
 
+The agent works for the owner (the `admins` UUIDs). Anyone else gets information
+only: WORK they ask for needs the owner's yes, given in the owner's direct chat,
+and that yes is checked on disk rather than taken from the session's word:
+
+  reports.py ask     IN-07 --note "what was asked" [--asked-ts <ts>]   # row -> needs-approval
+  reports.py approve IN-07 --msg-ts <timestamp>      # the owner's DM saying yes
+  reports.py decline IN-07 --msg-ts <timestamp>      # the owner's DM saying no
+
+approve/decline succeed only if messages.jsonl holds that message, sent by an admin
+in a direct chat (no group), after they were asked. Rows from admins never
+need approval. The owner may also answer with a reaction to the agent's question:
+--asked-ts is the timestamp send.py printed for that DM, and the reaction must be on
+exactly that message. Only 👍 ✅ 👌 (yes) and 👎 ❌ (no) count; any other emoji is
+refused as ambiguous.
+
 `told` is the step between: we have given them the build, and we are waiting to
 hear whether it actually worked for them. "We shipped a fix" and "their problem
 is gone" are different claims, and only they can make the second one. A row in
@@ -36,11 +52,13 @@ tried the fix and is still stuck usually goes quiet rather than complaining twic
 """
 import argparse, datetime, json, os, sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from agentcfg import HOME, MESSAGES, AGENT_UUID as AGENT, GROUP_NAMES, STALE_HOURS
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agentcfg import MESSAGES, ADMINS, GROUP_NAMES, DIRECT_NAMES, STALE_HOURS, REPORTS_LOG, REPORTS_MD, READONLY, HARDENED
+import msglookup
 
-EVENTS = os.path.join(HOME, "reports.jsonl")   # append-only truth
-RENDER = os.path.join(HOME, "REPORTS.md")      # always regenerated
+EVENTS = REPORTS_LOG   # append-only truth
+RENDER = REPORTS_MD    # always regenerated
+OPEN = ("awaiting", "claimed", "answered", "fixed", "told", "queued", "needs-approval", "approved", "declined")
 
 
 def now():
@@ -48,6 +66,8 @@ def now():
 
 
 def emit(ev):
+    if READONLY:
+        sys.exit("REFUSED: SIGNAL_AGENT_READONLY is set (a peek); nothing is written")
     with open(EVENTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(ev, ensure_ascii=False) + "\n")
 
@@ -90,7 +110,8 @@ def age_hours(iso):
 
 
 def render(rows):
-    OPEN = ("awaiting", "claimed", "answered", "fixed", "told", "queued")
+    if READONLY:
+        return                                    # a peek leaves REPORTS.md as it was
     open_rows = [r for r in rows.values() if r.get("state") in OPEN and not r.get("notified")]
     done_rows = [r for r in rows.values() if r not in open_rows]
     L = ["# Signal feedback — open items", ""]
@@ -102,6 +123,11 @@ def render(rows):
     untold = [r for r in open_rows if r.get("state") == "fixed"]
     unconfirmed = [r for r in open_rows if r.get("state") == "told"
                    and age_hours(r.get("told_at", "")) > STALE_HOURS]
+    asking = [r for r in open_rows if r.get("state") == "needs-approval"]
+    if asking:
+        L.append("")
+        L.append(f"> **{len(asking)} awaiting the owner's approval** (asked in the owner's direct chat): "
+                 + ", ".join(r["id"] for r in asking))
     if stale:
         L.append("")
         L.append(f"> **{len(stale)} awaiting more than {STALE_HOURS}h** — someone was promised an answer: "
@@ -138,6 +164,7 @@ def render(rows):
 
 
 def ingest(args):
+    dry = getattr(args, "dry_run", False) or READONLY
     rows = load()
     known = {r.get("msg_ts") for r in rows.values()}
     added = []
@@ -158,29 +185,50 @@ def ingest(args):
         if not (body or atts):
             continue
         src = env.get("sourceUuid") or env.get("source")
-        if src == AGENT:          # never track our own sends
+        if str(src or "").lower() == msglookup.AGENT_LC:   # never track our own sends
             continue
         ts = env.get("timestamp")
         if ts in known:
             continue
+        gid = (dm.get("groupInfo") or {}).get("groupId")
+        if not HARDENED:
+            # Plain mode, as always: a row for every message in every chat.
+            group = GROUP_NAMES.get(gid, "direct" if not gid else "other")
+        # Rows only for what the agent may answer: a group message that @mentions it, or
+        # a direct message from an allowed person. Other group chatter is context; it
+        # stays in messages.jsonl with no row.
+        elif gid:
+            if not msglookup.mentions_agent(dm):
+                continue
+            group = GROUP_NAMES.get(gid, "other")
+        else:
+            name = DIRECT_NAMES.get(str(src or "").lower())
+            if not name:
+                continue
+            group = f"direct:{name}"
         known.add(ts)
         rid = next_id(rows)
-        gid = (dm.get("groupInfo") or {}).get("groupId")
-        group = GROUP_NAMES.get(gid, "direct" if not gid else "other")
         ev = {"op": "add", "id": rid, "state": "awaiting", "added": now(), "msg_ts": ts,
               "group": group,
               "reporter": src, "reporter_name": env.get("sourceName"),
               "text": body, "attachments": [a.get("filename") or a.get("contentType") for a in atts]}
-        emit(ev)
+        if not dry:
+            emit(ev)
         rows.setdefault(rid, {}).update(ev)
         added.append(rid)
-    render(rows)
-    if not added:
-        print("ingested 0 new: (none)")
-        return
-    # Print the CONTENT of every new row, never just the ids: a batch reported as
-    # bare ids invites closing rows unread (it has happened).
-    print(f"ingested {len(added)} new — READ THESE BEFORE ACTING:")
+    if dry:
+        if not added:
+            print("would ingest 0 new: (none)  [dry run: nothing filed]")
+            return
+        print(f"would ingest {len(added)} new  [dry run: NOT filed; ids are provisional]:")
+    else:
+        render(rows)
+        if not added:
+            print("ingested 0 new: (none)")
+            return
+        # Print the CONTENT of every new row, never just the ids: a batch reported as
+        # bare ids invites closing rows unread (it has happened).
+        print(f"ingested {len(added)} new — READ THESE BEFORE ACTING:")
     for rid in added:
         r = rows[rid]
         txt = (r.get("text") or "(attachment only)").replace("\n", " / ")
@@ -197,7 +245,7 @@ def mutate(args, state, **extra):
     # Reopening must clear the closed stamp. `notify` sets `notified`, and the open
     # filter excludes anything carrying it — so without this a re-claimed row stays
     # invisible for ever (this has hidden a waiting report before).
-    if state in ("awaiting", "claimed", "answered", "fixed", "told", "queued"):
+    if state in OPEN:
         ev["notified"] = ""
     ev.update({k: v for k, v in extra.items() if v is not None})
     emit(ev)
@@ -231,6 +279,12 @@ def merge(args):
     for rid in (args.id, args.into):
         if rid not in rows:
             sys.exit(f"unknown id {rid}")
+    # Merging a row into itself would close it; merging into a closed row would bury the
+    # follow-up where nobody looks. Reopen the earlier row first (claim it) if it is closed.
+    if args.id == args.into:
+        sys.exit(f"REFUSED: cannot merge {args.id} into itself")
+    if rows[args.into].get("state") not in OPEN or rows[args.into].get("notified"):
+        sys.exit(f"REFUSED: {args.into} is closed; reopen it first (reports.py claim {args.into} --owner ...)")
     detail = rows[args.id].get("text") or "(attachment only)"
     ev = {"op": "annotate", "id": args.into, "annotated_at": now(),
           "note": f"{rows[args.into]['note']} | {detail}" if rows[args.into].get("note") else detail}
@@ -242,9 +296,70 @@ def merge(args):
     print(f"{args.id} merged into {args.into}")
 
 
-def pending(args):
-    """Rows still in `awaiting` — created but never triaged by anyone."""
+def ask(args):
+    """Work asked for by someone other than the owner: hold it for the owner's yes."""
     rows = load()
+    if args.id not in rows:
+        sys.exit(f"unknown id {args.id}")
+    if str(rows[args.id].get("reporter") or "").lower() in msglookup.ADMINS_LC:
+        sys.exit(f"REFUSED: {args.id} is from an admin; the owner's own requests need no approval")
+    if args.asked_ts is not None and not any(
+            msglookup.agent_sent_to(args.asked_ts, u) for u in ADMINS):
+        sys.exit(f"REFUSED: outbound.log shows no message {args.asked_ts} sent to the owner")
+    # Always set: a re-ask without --asked-ts must not inherit the previous question's.
+    mutate(args, "needs-approval", ask_note=args.note, asked_ts=args.asked_ts if args.asked_ts is not None else "")
+
+
+def owner_decision(ts, row, verb):
+    """Return (decision text, sender) for the owner's answer `ts`, or exit with why not.
+    The answer is a direct message in words, or a reaction to the agent's question."""
+    try:
+        env, dm, src = msglookup.owner_dm(ts)
+        if dm.get("message"):
+            return dm["message"], src
+        said, target, emoji = msglookup.reaction_verdict(dm, src)
+        if not row.get("asked_ts"):
+            raise msglookup.Refused(f"{row['id']} was asked without --asked-ts, so a reaction cannot "
+                                    "be tied to it; ask in words")
+        if target != row["asked_ts"]:
+            raise msglookup.Refused(f"the reaction is on message {target}, not on the question about "
+                                    f"{row['id']} ({row['asked_ts']})")
+        if said != verb:
+            raise msglookup.Refused(f"reaction {emoji} means {said}, not {verb}")
+        return f"reaction {emoji}", src
+    except msglookup.Refused as e:
+        sys.exit(f"REFUSED: {e}")
+
+
+def decide(args, state):
+    rows = load()
+    if args.id not in rows:
+        sys.exit(f"unknown id {args.id}")
+    r = rows[args.id]
+    if r.get("state") != "needs-approval":
+        sys.exit(f"REFUSED: {args.id} is {r.get('state')}, not needs-approval (run `ask` first)")
+    text, src = owner_decision(args.msg_ts, r, "approve" if state == "approved" else "decline")
+    # The yes must answer this question, so it cannot predate the ask (5 min clock slack).
+    try:
+        asked_ms = datetime.datetime.strptime(r.get("needs-approval_at", ""), "%Y-%m-%dT%H:%M:%SZ") \
+            .replace(tzinfo=datetime.UTC).timestamp() * 1000
+    except Exception:
+        asked_ms = 0
+    if args.msg_ts < asked_ms - 300_000:
+        sys.exit(f"REFUSED: message {args.msg_ts} was sent before the owner was asked about {args.id}")
+    mutate(args, state, decided_by=src, decision_ts=args.msg_ts, decision_text=text)
+
+
+def pending(args):
+    """Rows still in `awaiting` — created but never triaged by anyone — and rows
+    waiting on the owner's approval."""
+    rows = load()
+    asking = [r for r in rows.values() if r.get("state") == "needs-approval"]
+    if asking:
+        print(f"!! {len(asking)} AWAITING THE OWNER'S APPROVAL (asked in their direct chat):")
+        for r in sorted(asking, key=lambda r: r.get("added", "")):
+            print(f"  {r['id']}  {age_hours(r.get('needs-approval_at','')):.1f}h  "
+                  f"{r.get('reporter_name') or '?'}: {(r.get('ask_note') or '').replace(chr(10), ' / ')[:300]}")
     sel = [r for r in rows.values() if r.get("state") == "awaiting"]
     if not sel:
         print("no untriaged rows")
@@ -261,14 +376,15 @@ def show(args):
     render(rows)
     sel = rows.values() if getattr(args, "all", False) else [
         r for r in rows.values()
-        if r.get("state") in ("awaiting", "claimed", "answered", "fixed", "told", "queued")
+        if r.get("state") in OPEN
         and not r.get("notified")]
     hours = getattr(args, "hours", None)
     if hours is not None:
         sel = [r for r in sel
                if (r.get("state") == "awaiting" and age_hours(r.get("added", "")) > hours)
                or r.get("state") == "fixed"
-               or (r.get("state") == "told" and age_hours(r.get("told_at", "")) > hours)]
+               or (r.get("state") == "told" and age_hours(r.get("told_at", "")) > hours)
+               or (r.get("state") == "needs-approval" and age_hours(r.get("needs-approval_at", "")) > hours)]
     if not sel:
         print("none")
         return
@@ -281,7 +397,8 @@ def show(args):
 
 ap = argparse.ArgumentParser()
 sub = ap.add_subparsers(dest="cmd", required=True)
-sub.add_parser("ingest").set_defaults(fn=ingest)
+p = sub.add_parser("ingest"); p.add_argument("--dry-run", action="store_true", help="show what would be filed; write nothing")
+p.set_defaults(fn=ingest)
 sub.add_parser("pending").set_defaults(fn=pending)
 p = sub.add_parser("list"); p.add_argument("--all", action="store_true"); p.set_defaults(fn=show)
 p = sub.add_parser("stale"); p.add_argument("--hours", type=float, default=STALE_HOURS); p.set_defaults(fn=show)
@@ -303,6 +420,12 @@ p.add_argument("--platform", default=None); p.add_argument("--build", default=No
 p.set_defaults(fn=lambda a: annotate(a))
 p = sub.add_parser("merge"); p.add_argument("id"); p.add_argument("--into", required=True)
 p.set_defaults(fn=lambda a: merge(a))
+p = sub.add_parser("ask"); p.add_argument("id"); p.add_argument("--note", required=True)
+p.add_argument("--asked-ts", type=int, default=None, help="timestamp send.py printed for the question to the owner")
+p.set_defaults(fn=ask)
+for _verb, _state in (("approve", "approved"), ("decline", "declined")):
+    p = sub.add_parser(_verb); p.add_argument("id"); p.add_argument("--msg-ts", type=int, required=True)
+    p.set_defaults(fn=lambda a, s=_state: decide(a, s))
 p = sub.add_parser("close"); p.add_argument("id"); p.add_argument("--note", default=None)
 p.set_defaults(fn=lambda a: mutate(a, "closed", note=a.note))
 a = ap.parse_args()

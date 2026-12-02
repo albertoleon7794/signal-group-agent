@@ -1,0 +1,4 @@
+# The remote-check commit every release of this harness carries (blue/green B9.11; docs/OPERATING.md
+# "Remote-check pin"). tools/release.py archives it from the clone named by
+# SW_REMOTE_CHECK_REPO into releases/<sha12>/tools/remote-check/. The first non-comment token is the sha.
+d7626739299c41739adbc539212a5af0461b2c0c

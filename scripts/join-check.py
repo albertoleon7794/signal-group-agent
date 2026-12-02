@@ -7,28 +7,16 @@ denies or changes anything (the owner decides who joins). It prints only the
 requester's display name, never a number or UUID. join-seen.json keeps a request
 from alerting twice, including across restarts.
 """
-import datetime, json, os, socket, sys
+import datetime, json, os, sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from agentcfg import HOME, SOCKET, JOIN_WATCH_GROUP
-
-SEEN = os.path.join(HOME, "join-seen.json")
-MEMBERS = os.path.join(HOME, "join-members.json")   # last known member set; first run seeds it silently
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agentcfg import JOIN_WATCH_GROUP, JOIN_SEEN as SEEN, JOIN_MEMBERS as MEMBERS   # MEMBERS: first run seeds it silently
+import daemonrpc
 
 
 def rpc(method, params):
-    s = socket.socket(socket.AF_UNIX)
-    s.connect(SOCKET)
-    s.settimeout(30)
-    s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
-    buf = b""
-    while b"\n" not in buf:
-        chunk = s.recv(1 << 20)
-        if not chunk:
-            break
-        buf += chunk
-    s.close()
-    return json.loads(buf.split(b"\n")[0])
+    # Reads past any inbound notification interleaved before the response.
+    return daemonrpc.call(method, params, timeout=30)
 
 
 def display_name(m):

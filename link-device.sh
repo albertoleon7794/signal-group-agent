@@ -10,8 +10,8 @@ set -euo pipefail
 NAME="${1:-signal-group-agent}"
 CLI="$(command -v signal-cli || true)"
 [ -n "$CLI" ] || { echo "error: signal-cli not found; install it first (README)" >&2; exit 1; }
-if pgrep -f "signal-cli .*daemon" >/dev/null; then
-  echo "error: a signal-cli daemon is running; stop the service first (./install.sh --uninstall-service)" >&2
+if pgrep -u "$(id -u)" -f "signal-cli .*daemon" >/dev/null; then
+  echo "error: a signal-cli daemon of yours is running; stop the service first (./install.sh --uninstall-service)" >&2
   exit 1
 fi
 

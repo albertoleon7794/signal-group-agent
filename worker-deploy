@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# worker-deploy (blue/green B9.8): deploy a harness release with a handover, no idle wait. Dry run unless
+# --execute. Run as dev. docs/OPERATING.md "Deploying with worker-deploy" is the runbook; --help lists the options.
+# deploy.sh (scripts/deploy.ts) is the pre-B9 path; on a B9 install it refuses and points here (B9.12).
+set -euo pipefail
+umask 002
+PY=${SAS_PYTHON:-/usr/bin/python3}
+[ -x "$PY" ] || PY=$(command -v python3)
+exec "$PY" -I "$(cd "$(dirname "$0")" && pwd -P)/tools/workerdeploy.py" "$@"

@@ -1,6 +1,8 @@
 # Never commit an agent's live data or a filled-in config.
 config.json
 messages.jsonl
+out-of-scope.jsonl
+capture.fifo
 outbound.log
 reports.jsonl
 REPORTS.md
@@ -14,3 +16,10 @@ inbox/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Site-local deploy settings (personal repos, users, reviewers): never tracked. The tracked template is
+# deploy.site.example.json. Details never go in a .env file either: config.json and deploy.site.json only.
+deploy.site.json
+*.site.json
+.env
+.env.*

@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""wk-build: run a heavy check on the builder machine, from inside the worker's sandbox.
+
+  wk-build (--preset P | --check '<cmd>') [--mem-gib G] [--jobs N] [--wait-min M] [--lockfile]
+
+The sandbox has no ssh and never holds a key, so wk-build only writes a request file into this
+task's request dir (WK_BUILD_REQUESTS, the one place the sandbox may write outside work_dir and the
+cache), and waits, bounded, for the dispatcher's answer in the task's read-only dir
+(WK_BUILD_RESULTS). The dispatcher, on the host, checks the request, and runs remote-check for
+the task branch's committed HEAD: it pushes that commit to the builder, runs the check there
+under the builder's own memory and CPU policy, and returns the exit code and the log tail.
+
+The builder runs the committed HEAD, never the working tree: it checks the commit out fresh, the same
+tree `git archive HEAD` exports. Untracked or uncommitted files (the sandbox's own files, temp files)
+never refuse a run; they are just not part of it, and the result says how many were left out. Commit
+what you want checked first.
+
+--lockfile: after a passing run, bring back the lockfiles the check changed on the builder (package-
+lock.json, yarn.lock, pnpm-lock.yaml, Cargo.lock, go.sum, ...) as a patch in the results dir, to `git
+apply` and commit. Dependency changes resolve on the builder, which has the network: for example
+`wk-build --check 'npm install left-pad@1.3.0' --lockfile`.
+
+  presets: check, build, check-build (npm ci && npm run ...), cargo, clippy, doc (as CI runs them)
+  --check  any shell command, run from the repo root on the builder (<= 2000 characters)
+  --wait-min  how long to wait for the result (default 60, at most 240)
+
+Exit status: the check's own exit code; 69 when the builder is unreachable (it is not always on; the
+dispatcher wakes it first when worker.builder_wake is set: run the check locally with wk-heavy
+instead); 65 when the request was refused (HEAD not on the task branch, a bad request); 124 when no result came in time (the run may continue on
+the builder); 2 for a usage error.
+"""
+import argparse, json, os, subprocess, sys, time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandboxdots  # noqa: E402  (the sandbox's empty mount points are not changes)
+
+PRESETS = ("check", "build", "check-build", "cargo", "clippy", "doc")
+CHECK_MAX = 2000
+WAIT_MAX = 240
+EX_DATAERR, EX_UNAVAILABLE, EX_TIMEOUT = 65, 69, 124
+
+
+def say(msg):
+    print(f"wk-build: {msg}", file=sys.stderr, flush=True)
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    return r.returncode, r.stdout.strip()
+
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog="wk-build", description="Run a heavy check on the builder machine.")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--preset", choices=PRESETS)
+    g.add_argument("--check")
+    p.add_argument("--mem-gib", type=float)
+    p.add_argument("--jobs", type=int)
+    p.add_argument("--wait-min", type=float, default=float(os.environ.get("WK_BUILD_WAIT_MINUTES") or 60))
+    p.add_argument("--lockfile", action="store_true",
+                   help="after a passing run, bring back the lockfiles the check changed, as a patch")
+    a = p.parse_args(argv)
+    if a.check is not None and not (0 < len(a.check) <= CHECK_MAX) or a.check and "\0" in a.check:
+        p.error(f"--check must be 1 to {CHECK_MAX} characters")
+    if a.mem_gib is not None and not 0 < a.mem_gib <= 64:
+        p.error("--mem-gib must be between 0 and 64")
+    if a.jobs is not None and not 1 <= a.jobs <= 64:
+        p.error("--jobs must be between 1 and 64")
+    if not 0 < a.wait_min <= WAIT_MAX:
+        p.error(f"--wait-min must be between 0 and {WAIT_MAX}")
+    return a
+
+
+def new_request(reqdir, body):
+    """Write <n>.json atomically under the first free n; returns n."""
+    for n in range(1, 1000):
+        final = os.path.join(reqdir, f"{n}.json")
+        tmp = os.path.join(reqdir, f".{n}.json.tmp")
+        if os.path.lexists(final):
+            continue
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(dict(body, n=n), fh)
+        try:
+            os.link(tmp, final)                    # fails if another wk-build took n meanwhile
+        except FileExistsError:
+            os.unlink(tmp)
+            continue
+        os.unlink(tmp)
+        return n
+    raise SystemExit("wk-build: too many requests for this task")
+
+
+def main(argv):
+    a = parse(argv)
+    tid, reqdir, resdir = (os.environ.get(k) for k in ("WK_TASK_ID", "WK_BUILD_REQUESTS", "WK_BUILD_RESULTS"))
+    if not (tid and reqdir and resdir):
+        say("not running as a worker task (WK_TASK_ID, WK_BUILD_REQUESTS, WK_BUILD_RESULTS unset)")
+        return 2
+    if os.environ.get("WK_BUILDER", "") in ("", "none"):
+        say("no builder is configured (worker.builder_host): run the check locally with wk-heavy")
+        return EX_UNAVAILABLE
+    code, top = git("rev-parse", "--show-toplevel")
+    if code:
+        say("not inside a git worktree")
+        return EX_DATAERR
+    os.chdir(top)
+    code, status = git("status", "--porcelain", "--untracked-files=normal")
+    left = sandboxdots.filter_status(top, status) if not code else []
+    if left:
+        say(f"note: {len(left)} uncommitted or untracked path(s) are not part of the build: the builder runs "
+            "the committed HEAD (a clean export). Commit first if they should be checked.")
+    _, head = git("rev-parse", "HEAD")
+    _, branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    body = {"task": tid, "head": head, "branch": branch, "wait_min": a.wait_min}
+    body.update({"preset": a.preset} if a.preset else {"check": a.check})
+    if a.mem_gib is not None:
+        body["mem_gib"] = a.mem_gib
+    if a.jobs is not None:
+        body["jobs"] = a.jobs
+    if a.lockfile:
+        body["lockfile"] = True
+    n = new_request(reqdir, body)
+    what = f"--preset {a.preset}" if a.preset else f"--check {a.check!r}"
+    say(f"request {n}: {what} at {head[:12]} on {branch}; waiting up to {a.wait_min:g} min for the builder")
+    res = os.path.join(resdir, f"{n}.json")
+    poll = float(os.environ.get("WK_BUILD_POLL_SECONDS") or 5)
+    slack = float(os.environ.get("WK_BUILD_SLACK_SECONDS") or 120)
+    deadline = time.monotonic() + a.wait_min * 60 + slack    # the dispatcher's own bound, plus slack
+    while True:
+        try:
+            with open(res, encoding="utf-8") as fh:
+                r = json.load(fh)
+            break
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() > deadline:
+            say(f"no result for request {n} after {a.wait_min:g} min; a started run may still finish on the "
+                "builder. Report the check as not verified, or run it locally with wk-heavy.")
+            return EX_TIMEOUT
+        time.sleep(poll)
+    tail = r.get("tail") or ""
+    if tail:
+        print(tail.rstrip("\n"))
+    code = r.get("exit")
+    code = code if isinstance(code, int) and 0 <= code <= 255 else 1
+    print(f"[wk-build {n}] status={r.get('status')} exit={code} run={r.get('run_id') or '-'} "
+          f"sha={(r.get('sha') or '')[:12]}")
+    if r.get("wake"):
+        say(f"builder: {r['wake']}")
+    if r.get("left_out"):
+        say(r["left_out"])
+    if r.get("lock_patch"):
+        say(f"lockfile patch from the builder: {r['lock_patch']} ({', '.join(r.get('lock_files') or [])}); "
+            f"apply it with `git apply {r['lock_patch']}`, then commit")
+    if r.get("message"):
+        say(r["message"])
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
