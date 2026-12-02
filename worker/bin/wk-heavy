@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""wk-heavy <command...>: run one heavy step (a build, a full test suite, a type check, an
+install) inside the development worker without overloading the shared machine.
+
+  1. Estimate the step's memory (respolicy.estimate_gib: its own history, a preset, or 4 GiB).
+  2. Wait, bounded (WK_HEAVY_WAIT_MINUTES, default 20; poll WK_HEAVY_POLL_SECONDS, 15), until
+     MemAvailable - reserve (WK_RESERVE_GIB, 8) - memory reserved by heavy steps already running
+     covers the estimate, the 1-minute load is below nproc and swap is quiet; then reserve the
+     estimate under a shared flock (other worker steps see it). Exit 75 if that never happens.
+  3. Pick the job count from the spare cores and memory, export CARGO_BUILD_JOBS, GOFLAGS,
+     MAKEFLAGS, JEST_WORKERS, WK_JOBS and friends, and run the step under nice -n 10 and umask
+     002, capped with systemd-run --user --scope -p MemoryMax=<spare> -p MemorySwapMax=0 where
+     that works (otherwise uncapped, and it says so). An OOM kill is retried once at half the
+     jobs, then reported.
+  4. Record the step's peak RSS (/usr/bin/time -v) for the next estimate.
+
+Exit status: the command's, or 75 when the machine stayed too busy, or 2 for a usage error.
+"""
+import os, re, subprocess, sys, tempfile, time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import respolicy as rp  # noqa: E402
+import toolenv  # noqa: E402  (the sandbox proxy, made visible to every package manager)
+
+EX_TEMPFAIL = 75
+
+
+def say(msg):
+    print(f"wk-heavy: {msg}", file=sys.stderr, flush=True)
+
+
+def repo_name():
+    """WK_REPO (set per task by the dispatcher), else the worktree's repo, else the directory."""
+    if os.environ.get("WK_REPO"):
+        return os.environ["WK_REPO"]
+    cwd = os.getcwd()
+    m = re.search(r"/\.wk-worktrees/(.+?)/T[0-9]{14}-[0-9a-f]{6}(/|$)", cwd)
+    return m.group(1) if m else os.path.basename(cwd)
+
+
+def scope_works():
+    """Can this process start a transient systemd user scope? (WK_SYSTEMD_RUN=none: never.)"""
+    exe = os.environ.get("WK_SYSTEMD_RUN", "systemd-run")
+    if exe == "none":
+        return None
+    try:
+        r = subprocess.run([exe, "--user", "--scope", "--quiet", "true"], capture_output=True, timeout=15,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return exe if r.returncode == 0 else None
+
+
+def run(argv, n, kind, spare_gib, scope):
+    """(exit code, peak GiB or 0, killed by SIGKILL)."""
+    env = dict(os.environ, **rp.jobs_env(n, kind))
+    env.update(toolenv.proxy_env(env))
+    node_bin = toolenv.pinned_node_bin(os.getcwd(), env)
+    if node_bin and env.get("PATH", "").split(":")[0] != node_bin:
+        env["PATH"] = node_bin + ":" + env.get("PATH", "")
+    fd, tfile = tempfile.mkstemp(prefix="wk-heavy-time-")
+    os.close(fd)
+    try:
+        timer = ["/usr/bin/time", "-v", "-o", tfile] if os.access("/usr/bin/time", os.X_OK) else []
+        cmd = ["nice", "-n", "10"] + timer + argv
+        if scope:
+            cmd = [scope, "--user", "--scope", "--quiet", "-p", f"MemoryMax={max(int(spare_gib * rp.GIB), 1 << 28)}",
+                   "-p", "MemorySwapMax=0", "--"] + cmd
+        try:
+            rc = subprocess.run(cmd, env=env).returncode
+        except OSError as e:
+            say(f"cannot run {argv[0]}: {e.strerror}")
+            return 127, 0, False
+        with open(tfile, encoding="utf-8", errors="replace") as fh:
+            tout = fh.read()
+    finally:
+        os.unlink(tfile)
+    m = re.search(r"Maximum resident set size \(kbytes\): (\d+)", tout)
+    peak = int(m.group(1)) * 1024 / rp.GIB if m else 0
+    killed = rc in (-9, 137) or "terminated by signal 9" in tout
+    if "Command exited with non-zero status" in tout or "terminated by signal" in tout:
+        m = re.search(r"Command exited with non-zero status (\d+)", tout)
+        if m:
+            rc = int(m.group(1))
+    return rc, peak, killed
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    os.umask(0o002)
+    repo, norm = repo_name(), rp.normalise(argv)
+    est, src = rp.estimate_gib(repo, norm)
+    reserve = float(os.environ.get("WK_RESERVE_GIB") or rp.DEFAULT_RESERVE_GIB)
+    wait_s = float(os.environ.get("WK_HEAVY_WAIT_MINUTES") or 20) * 60
+    poll_s = float(os.environ.get("WK_HEAVY_POLL_SECONDS") or 15)
+    name = f"wk-heavy-{os.getpid()}-{int(time.time())}-{os.urandom(4).hex()}"   # pids repeat across sandboxes
+    ok, spare, reason, waited = rp.wait_for_admission(
+        lambda: rp.try_reserve(name, est, reserve, swap=rp.swap_active()), wait_s, poll_s)
+    if not ok:
+        say(f"not started: the machine stayed too busy for {waited / 60:.1f} min ({reason}). "
+            "Try again later; if it keeps happening, say so in your report.")
+        return EX_TEMPFAIL
+    try:
+        kind = rp.job_kind(norm)
+        n = rp.jobs(kind, spare)
+        scope = scope_works()
+        say(f"{norm!r}: estimate {est:g} GiB ({src}), spare {spare:.1f} GiB, {n} job(s), "
+            + (f"memory cap MemoryMax={spare:.1f}G" if scope else
+               "no memory cap applied (systemd-run --user --scope is not available here)"))
+        rc, peak, killed = run(argv, n, kind, spare, scope)
+        if killed:
+            n2 = max(1, n // 2)
+            say(f"killed by SIGKILL (likely out of memory); retrying once with {n2} job(s)")
+            rc, peak2, killed = run(argv, n2, kind, spare, scope)
+            peak = max(peak, peak2)
+            if killed:
+                say("killed again: report it (the step needs more memory than the machine can spare now)")
+        rp.record_peak(repo, norm, peak)
+        return rc
+    finally:
+        rp.release(name)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

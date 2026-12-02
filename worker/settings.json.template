@@ -1,0 +1,212 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "additionalDirectories": [
+      "@WORK_DIR@",
+      "@BOT_DIR@"
+    ],
+    "allow": [
+      "Bash",
+      "Bash(wk-build:*)",
+      "Bash(wk-heavy:*)",
+      "Read(/@WORK_DIR@/**)",
+      "Edit(/@WORK_DIR@/**)",
+      "Write(/@WORK_DIR@/**)",
+      "NotebookEdit(/@WORK_DIR@/**)",
+      "Read(/@DEV_CLAUDE_MD@)",
+      "Read(/@BOT_DIR@/**)",
+      "Edit(/@BOT_DIR@/**)",
+      "Write(/@BOT_DIR@/**)",
+      "Read(/@CACHE_DIR@/**)",
+      "Read(/@RO_DIR@/**)",
+      "Glob",
+      "Grep",
+      "TodoWrite",
+      "Agent"
+    ],
+    "deny": [
+      "Read(/@AGENT_HOME@/**)",
+      "Edit(/@AGENT_HOME@/**)",
+      "Read(/@AGENT_DATA@/**)",
+      "Edit(/@AGENT_DATA@/**)",
+      "Read(~/.local/share/signal-cli/**)",
+      "Edit(~/.local/share/signal-cli/**)",
+      "Read(/@AGENT_CONF_DIR@/**)",
+      "Read(/@AGENT_CLAUDE_DIR@/**)",
+      "Read(/@AGENT_STATE_DIR@/**)",
+      "Read(/@CLAUDE_DIR@/**)",
+      "Edit(/@CLAUDE_DIR@/**)",
+      "Read(/@CONF_DIR@/**)",
+      "Edit(/@CONF_DIR@/**)",
+      "Edit(/@RO_DIR@/**)",
+      "Read(/@STATE_DIR@/**)",
+      "Edit(/@STATE_DIR@/**)",
+      "Edit(/@WORK_DIR@/.claude/**)",
+      "Edit(/@WORK_DIR@/.mcp.json)",
+      "Edit(/@WORK_DIR@/**/.git/hooks/**)",
+      "Edit(/@WORK_DIR@/**/.git/config)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.claude/**)",
+      "Read(~/.docker/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)",
+      "Read(/@SRV_CONFIG_ROOT@/**)",
+      "Edit(/@SRV_CONFIG_ROOT@/**)",
+      "WebFetch",
+      "WebSearch",
+      "RemoteTrigger",
+      "CronCreate",
+      "Monitor"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [],
+    "filesystem": {
+      "denyRead": [
+        "~/",
+        "@SRV_CONFIG_ROOT@",
+        "@AGENT_HOME@",
+        "@AGENT_HOME@/socket",
+        "@AGENT_DATA@",
+        "~/.local/share/signal-cli",
+        "@AGENT_CONF_DIR@",
+        "@AGENT_CLAUDE_DIR@",
+        "@AGENT_STATE_DIR@",
+        "@CLAUDE_DIR@",
+        "@STATE_DIR@",
+        "~/.ssh",
+        "~/.aws",
+        "~/.gnupg",
+        "~/.claude",
+        "~/.docker",
+        "~/.config/gh",
+        "/run/user",
+        "/run/dbus",
+        "/run/docker.sock",
+        "/var/run/docker.sock",
+        "/run/containerd",
+        "/run/podman",
+        "/tmp/.X11-unix",
+        "/tmp/.ICE-unix"
+      ],
+      "allowRead": [
+        "@WORK_DIR@",
+        "@DEV_CLAUDE_MD@",
+        "@BOT_DIR@",
+        "@CACHE_DIR@",
+        "@RO_DIR@"
+      ],
+      "allowWrite": [
+        "@WORK_DIR@",
+        "@BOT_DIR@",
+        "@CACHE_DIR@"
+      ],
+      "denyWrite": [
+        "@WORK_DIR@/.claude",
+        "@CLAUDE_DIR@",
+        "@CONF_DIR@",
+        "@RO_DIR@",
+        "@SRV_CONFIG_ROOT@"
+      ]
+    },
+    "network": {
+      "allowedDomains": [],
+      "strictAllowlist": true,
+      "allowUnixSockets": [],
+      "allowAllUnixSockets": false,
+      "allowLocalBinding": false
+    }
+  },
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35",
+    "CARGO_HOME": "@CACHE_DIR@/cargo",
+    "npm_config_cache": "@CACHE_DIR@/npm",
+    "npm_config_devdir": "@CACHE_DIR@/node-gyp",
+    "YARN_CACHE_FOLDER": "@CACHE_DIR@/yarn",
+    "YARN_GLOBAL_FOLDER": "@CACHE_DIR@/yarn-global",
+    "YARN_ENABLE_GLOBAL_CACHE": "1",
+    "YARN_ENABLE_TELEMETRY": "0",
+    "COREPACK_HOME": "@CACHE_DIR@/corepack",
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
+    "COREPACK_ENABLE_AUTO_PIN": "0",
+    "npm_config_update_notifier": "false",
+    "npm_config_fund": "false",
+    "HUSKY": "0",
+    "GH_TELEMETRY": "false",
+    "DO_NOT_TRACK": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+    "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+    "GRADLE_USER_HOME": "@CACHE_DIR@/gradle",
+    "BUN_INSTALL_CACHE_DIR": "@CACHE_DIR@/bun",
+    "CARGO_NET_GIT_FETCH_WITH_CLI": "true",
+    "CARGO_NET_RETRY": "10",
+    "CARGO_HTTP_TIMEOUT": "120",
+    "PIP_CACHE_DIR": "@CACHE_DIR@/pip",
+    "XDG_CACHE_HOME": "@CACHE_DIR@/xdg",
+    "XDG_DATA_HOME": "@CACHE_DIR@/xdg-data",
+    "XDG_STATE_HOME": "@CACHE_DIR@/xdg-state",
+    "PLAYWRIGHT_BROWSERS_PATH": "@CACHE_DIR@/xdg/ms-playwright",
+    "PUPPETEER_CACHE_DIR": "@CACHE_DIR@/xdg/puppeteer",
+    "electron_config_cache": "@CACHE_DIR@/xdg/electron",
+    "BASH_ENV": "@RO_CODE_DIR@/bin/wk-env.sh",
+    "GH_CONFIG_DIR": "@CACHE_DIR@/gh",
+    "GIT_TERMINAL_PROMPT": "0",
+    "RES_STATE_DIR": "@CACHE_DIR@/wk-heavy",
+    "WK_RESERVE_GIB": "@RESERVE_GIB@",
+    "CARGO_BUILD_JOBS": "4",
+    "MAKEFLAGS": "-j4"
+  },
+  "includeCoAuthoredBy": false,
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "disableClaudeAiConnectors": true,
+  "enableAllProjectMcpServers": false,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Monitor|Agent|Task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env SW_ALLOW_PUSH=@ALLOW_PUSH@ SW_WORK_DIR=@WORK_DIR@ SW_HOOK_LOG=@STATE_DIR@/publish-guard.log @PYTHON@ -I -B @WORKER_HOOKS_DIR@/block-publish.py",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "^(Bash|Monitor|Write|Edit|NotebookEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env SAS_HIDE_ROOTS=@HIDE_ROOTS@ SAS_STATE_DIR=@STATE_DIR@ SAS_PROTECT_ROOTS=@WORK_DIR@:@BOT_DIR@ SAS_WRITABLE_ROOTS=@WORK_DIR@:@BOT_DIR@ SAS_REQUEST_DIR=@STATE_DIR@/no-approvals SAS_GIT_SAFE_DIRS=@SAFE_DIRS@ SIGNAL_AGENT_HOME=@AGENT_HOME@ SIGNAL_AGENT_DATA=@AGENT_DATA@ @PYTHON@ -I -B @SESSION_HOOKS_DIR@/protect-unpushed.py",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Bash|Write|NotebookEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env SAS_HOOK_PHASE=post SAS_HIDE_ROOTS=@HIDE_ROOTS@ SAS_STATE_DIR=@STATE_DIR@ SAS_PROTECT_ROOTS=@WORK_DIR@:@BOT_DIR@ SAS_WRITABLE_ROOTS=@WORK_DIR@:@BOT_DIR@ SAS_REQUEST_DIR=@STATE_DIR@/no-approvals SAS_GIT_SAFE_DIRS=@SAFE_DIRS@ SIGNAL_AGENT_HOME=@AGENT_HOME@ SIGNAL_AGENT_DATA=@AGENT_DATA@ @PYTHON@ -I -B @SESSION_HOOKS_DIR@/protect-unpushed.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

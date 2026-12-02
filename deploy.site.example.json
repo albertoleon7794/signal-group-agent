@@ -1,0 +1,18 @@
+{
+  "_comment": "Copy to deploy.site.json (untracked, never committed) to set the deploy tool's own details (scripts/deploy.ts). Every key is optional; leave out what you do not need. The environment variables named in scripts/deploy.ts override these, for tests.",
+  "target": "main",
+  "agent_user": "agent-user",
+  "read_user": "",
+  "srv_config": "",
+  "srv_group": "",
+  "work_dir": "/home/you/worker-repos",
+  "log_dir": "/home/you/deploy-logs",
+  "worker_keys": {
+    "fork_fallback": false,
+    "default_base": {},
+    "merge_clearance": {}
+  },
+  "repo_names": [
+    "example-wallet"
+  ]
+}

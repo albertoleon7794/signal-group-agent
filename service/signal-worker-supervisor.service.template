@@ -1,0 +1,17 @@
+# The worker's host-side supervisor (worker/supervisor.py tick): handles the agent's
+# `task.py dispatcher start|restart` requests under the approved limits and finishes a pending
+# drain-restart. Installed by ./install.sh --supervisor as
+# ~/.config/systemd/user/signal-worker-supervisor.service; run once a minute by its timer.
+# It runs as dev, outside every sandbox; the agent only writes request files.
+[Unit]
+Description=the agent worker supervisor (dispatcher start/restart requests)
+
+[Service]
+Type=oneshot
+UMask=0002
+Environment=PATH=@PATH@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=SIGNAL_AGENT_HOME=@AGENT_HOME@
+Environment=SIGNAL_AGENT_DATA=@AGENT_DATA@
+ExecStart=@PYTHON@ -B @REPO@/worker/supervisor.py tick
+TimeoutStartSec=5min

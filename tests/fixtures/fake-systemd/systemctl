@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""A stand-in for `systemctl --user` (tests only). Units are those the fake systemd-run recorded in
+$SW_FAKE_SYSTEMD_DIR/units. Knobs (files in that dir): `state` (is-system-running's answer, default
+running), `failed` (how many failed units list-units shows, default 0), `hang` (sleep that many
+seconds first: a frozen manager)."""
+import json, os, signal, sys, time
+
+d = os.environ["SW_FAKE_SYSTEMD_DIR"]
+args = [a for a in sys.argv[1:] if a not in ("--user", "--no-pager", "--quiet", "--no-block")]
+with open(os.path.join(d, "calls"), "a") as fh:
+    fh.write(json.dumps({"tool": "systemctl", "args": sys.argv[1:]}) + "\n")
+
+
+def knob(name, default):
+    try:
+        with open(os.path.join(d, name)) as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+hang = float(knob("hang", "0") or 0)
+if hang:
+    time.sleep(hang)
+
+
+def unit_pid(name):
+    name = name[:-8] if name.endswith(".service") else name
+    try:
+        with open(os.path.join(d, "units", name + ".json")) as fh:
+            pid = json.load(fh)["pid"]
+        with open(f"/proc/{pid}/stat") as fh:
+            if fh.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                return None
+        return pid
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+cmd = args[0] if args else ""
+if cmd == "is-system-running":
+    s = knob("state", "running")
+    print(s)
+    sys.exit(0 if s == "running" else 1)
+if cmd == "list-units":
+    for i in range(int(knob("failed", "0") or 0)):
+        print(f"crashy-{i}.service loaded failed failed Crashy {i}")
+    sys.exit(0)
+if cmd == "show":
+    print(unit_pid(args[-1]) or 0)
+    sys.exit(0)
+if cmd == "is-active":
+    alive = unit_pid(args[-1]) is not None
+    print("active" if alive else "inactive")
+    sys.exit(0 if alive else 3)
+if cmd in ("kill", "stop"):
+    sig = signal.SIGTERM
+    for a in args:
+        if a.startswith("--signal="):
+            sig = signal.Signals[a.split("=", 1)[1]]
+    pid = unit_pid(args[-1])
+    if pid is None:
+        sys.exit(0 if cmd == "stop" else 1)
+    try:
+        os.killpg(pid, sig)
+    except OSError:
+        pass
+    sys.exit(0)
+sys.stderr.write(f"fake systemctl: unsupported {args}\n")
+sys.exit(2)

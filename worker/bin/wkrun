@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""wkrun: the stable task runner (B9.1, blue/green design Q1 option C). Stdlib only, no imports from
+the harness, so a release can change everything else while tasks keep running under this one.
+
+    wkrun --out FILE --err FILE --exit FILE [--prompt FILE] [--env-file FILE] [--cwd DIR] -- CMD ...
+
+It runs CMD (claude -p ... --output-format stream-json) with the prompt file as its stdin, its stdout
+appended to --out (the stream the dispatcher follows) and its stderr to --err, then writes --exit
+atomically: {"v", "code", "signal", "received", "error", "pid", "started_at", "ended_at", "runner"}.
+`code` is the child's exit code (None when a signal ended it, then `signal` names it); `received` is
+the signal wkrun itself got (SIGTERM from `systemctl kill`, or from systemd at the RuntimeMaxSec
+backstop), which it forwards to the child. wkrun exits with the child's code (128 + signal).
+
+--env-file is a JSON object {name: value} (0600, written by the dispatcher): it is the child's whole
+environment, read and then deleted at once, so tokens never sit on a command line or in the unit's
+properties. Under systemd the unit is wktask-<id> (worker/taskunit.py starts it)."""
+import json, os, signal, subprocess, sys, time
+
+VERSION = 1
+FORWARD = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def write_exit(path, rec):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as fh:
+        json.dump(rec, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def parse(argv):
+    opts, i = {}, 0
+    while i < len(argv) and argv[i] != "--":
+        k = argv[i]
+        if k not in ("--out", "--err", "--exit", "--prompt", "--env-file", "--cwd") or i + 1 >= len(argv):
+            raise SystemExit(f"wkrun: bad argument {k!r}")
+        opts[k[2:]], i = argv[i + 1], i + 2
+    cmd = argv[i + 1:]
+    if not cmd or not all(opts.get(k) for k in ("out", "err", "exit")):
+        raise SystemExit("wkrun: usage: wkrun --out F --err F --exit F [--prompt F] [--env-file F] [--cwd D] -- CMD")
+    return opts, cmd
+
+
+def main(argv):
+    opts, cmd = parse(argv)
+    rec = {"v": VERSION, "code": None, "signal": None, "received": None, "error": None, "pid": None,
+           "started_at": now_iso(), "ended_at": None, "runner": VERSION}
+    got = []
+    child = []
+
+    def forward(sig, _frame):
+        got.append(sig)
+        if child and child[0].poll() is None:
+            try:
+                child[0].send_signal(sig)
+            except OSError:
+                pass
+    for s in FORWARD:
+        signal.signal(s, forward)
+
+    env = None
+    try:
+        if opts.get("env-file"):
+            with open(opts["env-file"], encoding="utf-8") as fh:
+                env = json.load(fh)
+            os.unlink(opts["env-file"])
+            if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+                raise ValueError("the env file is not an object of strings")
+        stdin = open(opts["prompt"], "rb") if opts.get("prompt") else open(os.devnull, "rb")
+        out = os.open(opts["out"], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+        err = os.open(opts["err"], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+        try:
+            child.append(subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=err, cwd=opts.get("cwd"), env=env))
+        finally:
+            stdin.close()
+            os.close(out)
+            os.close(err)
+    except (OSError, ValueError) as e:
+        rec.update(code=127, error=str(e)[:500], ended_at=now_iso())
+        write_exit(opts["exit"], rec)
+        return 127
+    p = child[0]
+    rec["pid"] = p.pid
+    if got and p.poll() is None:                      # a signal that came before the child existed
+        p.send_signal(got[-1])
+    while True:
+        try:
+            rc = p.wait()
+            break
+        except InterruptedError:
+            continue
+    if rc < 0:
+        rec["signal"] = signal.Signals(-rc).name
+    else:
+        rec["code"] = rc
+    if got:
+        rec["received"] = signal.Signals(got[0]).name
+    rec["ended_at"] = now_iso()
+    write_exit(opts["exit"], rec)
+    return rc if rc >= 0 else 128 - rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,39 @@
+{
+  "_comment": "A worked example of the \"worker\" block (README: Guardrail levels, Add the worker). Merge it into config.json: copy the block, set level, point repos at git checkouts under repos_root. Nothing here is active until worker.level is set; level \"local\" is the narrowest useful one. Keys can only narrow what the level allows.",
+  "worker": {
+    "level": "pr",
+    "repos_root": "/home/you/worker-repos",
+    "repos": {
+      "example-wallet": "/home/you/worker-repos/example-wallet"
+    },
+    "fork_fallback": false,
+    "max_age_hours": 24,
+    "timeout_minutes": 90,
+    "default_model": "opus",
+    "default_base": {
+      "example-wallet": "main"
+    },
+    "_merge_comment": "From level merge: merge_repos are repos where the dispatcher (host side, never the worker) may merge the worker's own green worker/ PRs on an approved --merge order; each needs a merge_clearance rule. auto_enqueue needs level merge-auto.",
+    "merge_repos": [],
+    "merge_clearance": {
+      "example-wallet": {
+        "reviewers": [
+          "example-reviewer"
+        ],
+        "verdict": "CLEARED"
+      }
+    },
+    "_claims_comment": "claims_file (advisory) defaults to <notes dir>/claims.md; null turns the claims checks off.",
+    "stale_part_hours": 12,
+    "secret_allowlist": [],
+    "owner_login": "",
+    "branch_prefix": "worker/",
+    "builder_host": null,
+    "retry": {
+      "enabled": true,
+      "retry_delay_minutes": 5,
+      "usage_resume_minutes": 60,
+      "usage_resume_max_hours": 12
+    }
+  }
+}

@@ -1,0 +1,18 @@
+PLACEHOLDER: reaction and edit envelopes are NOT captured from a real signal-cli yet.
+
+The reaction and edit envelopes the tests use (common.reaction_msg, the edit in
+test_watch_reports.py) are written by hand from signal-cli's documented field names.
+Their shape has not been checked against a live daemon.
+
+To be replaced with a captured real envelope: copy one line each from messages.jsonl
+for (a) a reaction to a message the agent sent, in the owner's direct chat, and (b) an
+edited group message that @mentions the agent; replace every UUID, number, group id,
+name and text with fake values (keep the field names, nesting, types and nulls exactly);
+save them here as reaction.jsonl and edit_mention.jsonl, delete this file, and point a
+test at them as test_fixtures.py does for group_mention.jsonl.
+
+group_mention.jsonl is real-shape where it matters: its dataMessage.mentions entries
+({"name", "number", "uuid", "start", "length"}, name = the uuid when number is null) and
+the U+FFFC at each mention position were confirmed against live signal-cli 0.14.10 output.
+All values are fake. The other envelope fields follow signal-cli's JSON output but were
+not compared field by field.

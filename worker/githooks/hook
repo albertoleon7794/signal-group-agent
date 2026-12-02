@@ -1,0 +1,68 @@
+#!/bin/sh
+# The worker's git hooks (sign-off everywhere, 2026-11-29). worker/start.sh copies this file into the
+# worker's read-only dir as <ro dir>/git-hooks/<name> for every client-side hook name, and the worker's git
+# config (GIT_CONFIG_*, command scope, which no repo or worktree config can override) sets core.hooksPath
+# there. So it runs in every worktree the worker uses, kept or new, in every repo.
+#
+# Every hook first runs the repository's own hook of the same name, if it has one (its own core.hooksPath
+# from the repo's config file, else <common git dir>/hooks), with the same arguments and stdin, and stops
+# with its status if that fails: pointing core.hooksPath elsewhere must not switch a project's hooks off.
+#
+# commit-msg then refuses the commit unless its message carries a Signed-off-by: line for the worker's own
+# identity (git config user.name / user.email, falling back to the committer ident): `git commit -s`,
+# `git merge --signoff`, `git commit --amend -s`. It refuses; it never adds the line itself.
+#
+# Then (harness 1130, B2) it runs msgcheck.py, copied next to it by start.sh, on the message as git will
+# record it (the hook sees it before git's cleanup, so msgcheck works out the cleanup from git's command line,
+# /proc/$PPID/cmdline, and commit.cleanup): no '#' comment lines or Conflicts: block, no line starting with a
+# git header word, the worker's Signed-off-by: in the final trailer block, and no sign-off for anyone but the
+# commit's author or the worker. Without msgcheck.py or a python3 it refuses (fails closed).
+name=$(basename "$0")
+own=""
+hp=$(git config --local --get core.hooksPath 2>/dev/null || true)
+if [ -n "$hp" ]; then
+  case "$hp" in
+    /*) own=$hp ;;
+    "~/"*) own=$HOME/${hp#"~/"} ;;
+    *) own=$(git rev-parse --show-toplevel 2>/dev/null || pwd)/$hp ;;
+  esac
+else
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  [ -n "$common" ] && own=$common/hooks
+fi
+self_dir=$(cd "$(dirname "$0")" && pwd -P)
+if [ -n "$own" ] && [ -x "$own/$name" ] && [ "$(cd "$own" 2>/dev/null && pwd -P)" != "$self_dir" ]; then
+  "$own/$name" "$@" || exit $?
+fi
+[ "$name" = commit-msg ] || exit 0
+
+msg=$1
+uname=$(git config --get user.name 2>/dev/null || true)
+umail=$(git config --get user.email 2>/dev/null || true)
+if [ -n "$uname" ] && [ -n "$umail" ]; then
+  want="$uname <$umail>"
+else
+  ident=$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)
+  want=${ident% * *}
+fi
+if [ -z "$want" ]; then
+  echo "commit refused (worker commit-msg hook): no git identity to check the Signed-off-by: line against" >&2
+  exit 1
+fi
+if [ -f "$msg" ] && sed 's/[[:space:]]*$//' "$msg" | grep -qixF "Signed-off-by: $want"; then
+  py=$(command -v python3 2>/dev/null || echo /usr/bin/python3)
+  if [ ! -f "$self_dir/msgcheck.py" ] || [ ! -x "$py" ]; then
+    echo "commit refused (worker commit-msg hook): its message check ($self_dir/msgcheck.py, python3) is missing" >&2
+    exit 1
+  fi
+  exec "$py" -I -B "$self_dir/msgcheck.py" commit-msg "$msg" "$want" "$PPID" \
+    "$(git config --get commit.cleanup 2>/dev/null || true)"
+fi
+cat >&2 <<MSG
+commit refused (worker commit-msg hook): the message has no "Signed-off-by: $want" line.
+Every commit the worker makes, merge commits included, is signed off. Run it again with the sign-off:
+  git commit -s ...            (a commit; git commit --amend --no-edit -s -S to fix the last one)
+  git merge --no-ff -S --signoff ...   (a merge; after a conflict, never --no-edit, which keeps git's
+                                       "# Conflicts:" block: git commit -S -s -F "$TMPDIR/msg" --cleanup=strip)
+MSG
+exit 1
